@@ -76,6 +76,50 @@ def ordinal_sup(n):
     return f"{n}<sup>{suf}</sup>"
 
 
+def shorter_info(f):
+    """Notice must be given at least 21 CLEAR days before the AGM (day of notice and day of meeting not counted).
+    Notice date = date of signing.  e.g. 2 Nov -> 23 Nov = 20 clear days = shorter notice."""
+    sd, ad = pdate(f.get("sign_date")), pdate(f.get("agm_date"))
+    if not sd or not ad:
+        return {"known": False, "shorter": False, "clear": None}
+    clear = (ad - sd).days - 1
+    return {"known": True, "shorter": clear < 21, "clear": clear}
+
+
+_ONES = ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen",
+         "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"]
+_TENS = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"]
+
+
+def words_indian(n):
+    """5000 -> 'Five thousand'; 1250000 -> 'Twelve lakh fifty thousand' (Indian system)"""
+    n = int(n)
+    if n == 0:
+        return "Zero"
+
+    def below100(x):
+        return _ONES[x] if x < 20 else _TENS[x // 10] + ("-" + _ONES[x % 10] if x % 10 else "")
+
+    def below1000(x):
+        s = ""
+        if x >= 100:
+            s = _ONES[x // 100] + " hundred"
+            x %= 100
+            if x:
+                s += " and "
+        return s + (below100(x) if x else "")
+
+    parts = []
+    for div, name in ((10**7, "crore"), (10**5, "lakh"), (1000, "thousand")):
+        if n >= div:
+            parts.append(below100(n // div) + " " + name)
+            n %= div
+    if n:
+        parts.append(below1000(n))
+    s = " ".join(parts)
+    return s[0].upper() + s[1:]
+
+
 def pdate(s):
     if not s:
         return None
@@ -815,6 +859,11 @@ def generate(form, route_bytes=None):
     f = copy.deepcopy(form)
     doc = docx.Document(TEMPLATE)
     texts.apply(doc, "notice", f)
+    if shorter_info(f)["shorter"]:        # less than 21 clear days -> "Shorter Notice is hereby given ..."
+        for p in doc.paragraphs:
+            if re.match(r"\s*Notice is hereby given", para_text(p)):
+                sub_in_paragraph(p, re.compile(r"^(\s*)Notice is"), lambda m: m.group(1) + "Shorter Notice is")
+                break
     vals = build_values(f)
     vals.update(part_signatures(doc, f))
     part_directors_table(doc, f)

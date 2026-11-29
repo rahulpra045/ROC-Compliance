@@ -50,6 +50,7 @@ const mini = (obj, key, o = {}) => { const l = field("", obj, key, o); return l.
 
 // ---------------------------------------------------------------- form
 function render() {
+  NOTICE_BANNERS.length = 0;
   const root = $("#form"); const sy = window.scrollY; root.innerHTML = "";
   if (!S) return;
   const h = HINTS || {};
@@ -79,10 +80,11 @@ function render() {
   add(TAB_OF["agm"], section("agm", "AGM details", `FY ${fyLabel(S.fy_end_year)}`, (b) => {
     const g = el("div", { class: "grid" }); b.append(g);
     g.append(field("AGM number (1,2,3…)", S, "agm_no", { type: "number" }),
-      field("AGM date", S, "agm_date", { type: "date", hint: h.agm_date ? "Last year: " + dmyDisp(h.agm_date) : "" }),
+      field("AGM date", S, "agm_date", { type: "date", hint: h.agm_date ? "Last year: " + dmyDisp(h.agm_date) : "", onchange: updateBanners }),
       field("AGM time", S, "agm_time", { type: "time" }),
       field("AGM venue", S, "venue_mode", { options: [["registered", "At registered office"], ["other", "Other venue"]], onchange: render }));
     if (S.venue_mode === "other") g.append(field("Venue address", S, "venue_text", { cls: "wide" }));
+    b.append(noticeBanner());
   }));
 
   add(TAB_OF["dir"], section("dir", "4 · Directors", `${S.directors.length}`, (b) => {
@@ -101,7 +103,7 @@ function render() {
         c.onchange = () => { m.absent = (m.absent || []).filter((x) => x !== d.name); if (c.checked) m.absent.push(d.name); };
         return el("label", {}, [c, d.name]);
       }));
-      t.append(el("tr", {}, [el("td", {}, i + 1), el("td", {}, [mini(m, "date", { type: "date" }), h.meetings && h.meetings[i] ? el("div", { class: "hint" }, "Last year: " + dmyDisp(h.meetings[i])) : ""]), el("td", {}, chips)]));
+      t.append(el("tr", {}, [el("td", {}, i + 1), el("td", {}, [meetingDate(m), h.meetings && h.meetings[i] ? el("div", { class: "hint" }, "Last year: " + dmyDisp(h.meetings[i])) : ""]), el("td", {}, chips)]));
     });
     b.append(t, el("div", { class: "hint" }, "Directors shown for each meeting are worked out from appointment / cessation dates."));
   }));
@@ -202,8 +204,8 @@ function render() {
   }));
   add("common", section("sign", "Signing & letter dates", "", (b) => {
     b.append(el("div", { class: "grid" }, [field("Place of signing", S, "sign_place"),
-      field("Date of signing (all documents)", S, "sign_date", { type: "date", hint: h.sign_date ? "Last year: " + dmyDisp(h.sign_date) : "" }),
-      field("Date on letters (DSC & Rep. letter) – blank = signing date", S, "letter_date", { type: "date" })]));
+      field("Date of signing (all documents)", S, "sign_date", { type: "date", hint: h.sign_date ? "Last year: " + dmyDisp(h.sign_date) : "", onchange: updateBanners }),
+      field("Date on letters (DSC & Rep. letter) – blank = signing date", S, "letter_date", { type: "date" })]), noticeBanner());
   }));
 
   // ---------------- financial tab note
@@ -214,7 +216,13 @@ function render() {
     return el("section", { class: "card" }, [el("b", {}, m.label), el("div", { class: "hint" }, m.desc),
       el("button", { class: "primary", onclick: () => doPreview(id) }, "👁 Preview & download this document")]);
   };
-  for (const id of ["notice", "directors", "shareholders", "dsc", "index", "policies", "mrl"]) (SECS[id] = SECS[id] || []).unshift(header(id));
+  add("shorter", section("shc", "Members who give consent", "", (b) => {
+    b.append(noticeBanner());
+    const hs = (S.shareholders || []).filter((s) => (s.name || "").trim() && +s.end > 0);
+    b.append(el("div", { class: "hint" }, hs.length ? `${hs.length} consent letter(s), one page per member: ${hs.map((s) => s.name).join(", ")}` : "No shareholders with shares at year-end yet – add them in Common details."),
+      el("div", { class: "hint" }, "Each letter is dated with the date of signing and names the AGM date from the Notice tab. Filled from Common details – nothing else to enter."));
+  }));
+  for (const id of ["notice", "shorter", "directors", "shareholders", "dsc", "index", "policies", "mrl"]) (SECS[id] = SECS[id] || []).unshift(header(id));
   for (const id of ["directors", "shareholders", "dsc"]) add(id, el("section", { class: "card" }, el("div", { class: "hint" }, "This document is filled from the Common details tab (company, directors, shareholders, CA details, dates). Nothing else to enter.")));
 
   // Financials Index
@@ -254,7 +262,7 @@ function render() {
 }
 
 const NAV = () => [
-  { group: "Details" }, { id: "common", label: "Common details" }, { id: "fin", label: "Financials" },
+  { group: "Details" }, { id: "common", label: "Common details" }, { id: "fin", label: "Financials" }, { id: "import", label: "Import from old documents" },
   { group: "Documents" }, ...SCHEMA.modules.map((m) => ({ id: m.id, label: m.label })),
   { group: "Output" }, { id: "gen", label: "Select, order & generate" },
   { group: "Customise" }, { id: "texts", label: "Edit default text" }];
@@ -262,9 +270,11 @@ function genPage() {
   const mods = (id) => SCHEMA.modules.find((m) => m.id === id);
   const box = el("section", { class: "card" }); box.append(el("b", {}, "Select documents and set their order"),
     el("div", { class: "hint" }, "Tick what you need. Use ▲ ▼ to set the order – it is used for the merged PDF."));
+  const si = shorterInfo(S || {}); if (!TOUCHED.shorter) SEL.shorter = !!si.shorter;     // ticked automatically when the notice is "shorter"
   ORD.forEach((id, i) => {
-    const c = el("input", { type: "checkbox" }); c.checked = !!SEL[id]; c.onchange = () => { SEL[id] = c.checked; };
-    box.append(el("div", { class: "ord" }, [c, el("span", { class: "n" }, String(i + 1)), el("span", { class: "nm" }, mods(id).label),
+    const c = el("input", { type: "checkbox" }); c.checked = !!SEL[id]; c.onchange = () => { SEL[id] = c.checked; if (id === "shorter") TOUCHED.shorter = true; };
+    const note = id !== "shorter" || !si.known ? "" : si.shorter ? `  – REQUIRED: only ${si.clear} clear days` : "  – not needed (21+ clear days)";
+    box.append(el("div", { class: "ord" }, [c, el("span", { class: "n" }, String(i + 1)), el("span", { class: "nm" }, mods(id).label + note),
       el("button", { disabled: i === 0, onclick: () => { [ORD[i - 1], ORD[i]] = [ORD[i], ORD[i - 1]]; drawNav(); } }, "▲"),
       el("button", { disabled: i === ORD.length - 1, onclick: () => { [ORD[i + 1], ORD[i]] = [ORD[i], ORD[i + 1]]; drawNav(); } }, "▼")]));
   });
@@ -281,7 +291,8 @@ function drawNav() {
   const bar = $("#tabs"); bar.innerHTML = ""; const root = $("#form"); root.innerHTML = "";
   NAV().forEach((t) => t.group ? bar.append(el("div", { class: "grp" }, t.group))
     : bar.append(el("button", { class: "nav" + (TAB === t.id ? " on" : ""), onclick: () => { TAB = t.id; drawNav(); window.scrollTo(0, 0); } }, t.label)));
-  if (TAB === "texts") root.append(textsPage());
+  if (TAB === "import") root.append(importPage());
+  else if (TAB === "texts") root.append(textsPage());
   else if (TAB === "gen") root.append(genPage()); else (window._SECS?.[TAB] || []).forEach((n) => root.append(n));
   // pages that have input fields get a Save button at the bottom (not Directors / Shareholders / DSC / generate pages)
   if (["common", "fin", "notice", "index", "policies", "mrl"].includes(TAB)) {
@@ -295,7 +306,7 @@ const drawTabs = drawNav;
 function textsPage() {
   const box = el("div", {});
   const head = el("section", { class: "card" });
-  const docSel = el("select"); SCHEMA.modules.forEach((m) => docSel.append(el("option", { value: m.id }, m.label))); docSel.value = TX.doc;
+  const docSel = el("select"); SCHEMA.modules.filter((m) => !m.noedit).forEach((m) => docSel.append(el("option", { value: m.id }, m.label))); docSel.value = TX.doc;
   const scopeSel = el("select");
   scopeSel.append(el("option", { value: "" }, "All companies (default wording for everyone)"));
   COMPANIES.forEach((c) => scopeSel.append(el("option", { value: c.id }, "Only for: " + c.company)));
@@ -420,10 +431,10 @@ async function openCompany() {
   $("#loadedMsg").textContent = "Loading…";
   const r = await (await fetch(`/api/company/${id}` + (fy ? `?fy=${fy}` : ""))).json();
   if (my !== OPEN_SEQ) return;          // a newer selection was made meanwhile
-  S = r.form; HINTS = r.hints || {}; HAS_MAP = r.has_map; CLOSED = {}; FY_PENDING = false; $("#loadedMsg").textContent = r.loaded; render();
+  S = r.form; HINTS = r.hints || {}; HAS_MAP = r.has_map; CLOSED = {}; TOUCHED = {}; FY_PENDING = false; $("#loadedMsg").textContent = r.loaded; render();
 }
 async function newCompany() {
-  const r = await (await fetch("/api/new")).json(); S = r.form; HINTS = {}; HAS_MAP = false; CLOSED = {}; FY_PENDING = true;
+  const r = await (await fetch("/api/new")).json(); S = r.form; HINTS = {}; HAS_MAP = false; CLOSED = {}; TOUCHED = {}; FY_PENDING = true;
   $("#companySel").value = ""; fillFy(); $("#loadedMsg").textContent = "New company – fill in the details below; they are saved for next year when you download."; render();
 }
 $("#companySel").onchange = () => { fillFy(); openCompany(); };
@@ -434,6 +445,7 @@ async function doPreview(modId, scope) {
   if (!S) return alert("Select a company or click “New company” first.");
   if (!S.company.trim()) return alert("Please enter the company name.");
   if (!(await confirmFy())) return;
+  if (!meetingsOk()) return;
   if (scope) PV_SCOPE = scope; else if (!PV_SCOPE.includes(modId)) PV_SCOPE = [modId];
   const id = modId || PV_SCOPE[0];
   PV_CUR = id;
@@ -459,6 +471,7 @@ async function finalDownload(ids) {
   const chosen = ids || PV_SCOPE;
   if (!chosen.length) return alert("Tick at least one document to generate.");
   if (!(await confirmFy())) return;
+  if (!meetingsOk()) return;
   $("#status").textContent = "Generating…";
   const r = await fetch("/api/generate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ form: S, modules: chosen }) });
   const j = await r.json().catch(() => ({})); $("#status").textContent = "";
@@ -473,6 +486,8 @@ async function finalDownload(ids) {
   await loadCompanies(slug(S.company), fyLabel(+S.fy_end_year)); $("#loadedMsg").textContent = `Saved ✓ ${j.saved.length} document(s) in ${j.folder}   (data stored in ${j.db})`;
 }
 async function mergePdf(ids) {
+  if (!(await confirmFy())) return;
+  if (!meetingsOk()) return;
   $("#status").textContent = "Building PDF… (can take a minute)";
   const r = await fetch("/api/pdf", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ form: S, modules: ids }) });
   const j = await r.json().catch(() => ({})); $("#status").textContent = "";
@@ -538,7 +553,7 @@ async function saveSettings() {
   $("#settings").classList.add("hidden"); await loadCompanies(); $("#loadedMsg").textContent = "Folders saved ✓  Files: " + j.generated + "   Database: " + j.db;
 }
 
-(async () => { SCHEMA = await (await fetch("/api/schema")).json(); await loadCompanies(); if (!S) await newCompany(); const c = await (await fetch("/api/config")).json(); if (!c.configured) openSettings(true); })();
+(async () => { SCHEMA = await (await fetch("/api/schema")).json(); try { HOL = await (await fetch("/api/holidays")).json(); } catch (e) {} await loadCompanies(); if (!S) await newCompany(); const c = await (await fetch("/api/config")).json(); if (!c.configured) openSettings(true); })();
 
 
 // ---------------------------------------------------------------- application updates
@@ -646,9 +661,95 @@ const _render = render; render = function () { _render.apply(this, arguments); p
 // starting to fill a NEW company without having chosen the year -> warn and ask first
 let FY_ASKING = false;
 document.addEventListener("input", async (e) => {
-  if (!FY_PENDING || FY_ASKING || !S || !e.target.closest || !e.target.closest("#form")) return;
+  if (!FY_PENDING || FY_ASKING || !S || ["import", "texts", "gen"].includes(TAB) || !e.target.closest || !e.target.closest("#form")) return;
   FY_ASKING = true;
   const y = await askFy(true);
   FY_ASKING = false;
   if (y && FY_PENDING) { S.fy_end_year = y; FY_PENDING = false; paintFy(); render(); }
 }, true);
+
+
+// ---------------------------------------------------------------- board meeting dates: no weekends / national holidays
+let HOL = { fixed: {}, dates: {} };
+function nonWorking(iso) {
+  if (!/^\d{4}-\d\d-\d\d$/.test(iso || "")) return "";
+  const [y, mo, d] = iso.split("-").map(Number), wd = new Date(Date.UTC(y, mo - 1, d)).getUTCDay();
+  if (wd === 6) return "a Saturday";
+  if (wd === 0) return "a Sunday";
+  const n = HOL.dates[iso] || HOL.fixed[iso.slice(5)];
+  return n ? `a national holiday (${n})` : "";
+}
+function meetingDate(m) {
+  const di = mini(m, "date", { type: "date" });
+  const msg = el("div", { class: "hint warn" });
+  const say = (iso, why) => { msg.textContent = `⚠ ${dmyDisp(iso)} is ${why}. A board meeting cannot be held on a weekend or national holiday – please choose another date.`; };
+  if (m.date && nonWorking(m.date)) say(m.date, nonWorking(m.date));          // old saved data: flag it
+  di.addEventListener("change", () => {
+    const why = nonWorking(di.value);
+    if (why) { say(di.value, why); m.date = ""; di.value = ""; } else if (di.value) msg.textContent = "";
+  });
+  return el("div", {}, [di, msg]);
+}
+function meetingsOk() {
+  const bad = (S.meetings || []).map((m, i) => [i + 1, m.date, nonWorking(m.date)]).filter((x) => x[2]);
+  if (!bad.length) return true;
+  alert("Board meeting date problem:\n\n" + bad.map((b) => `Meeting ${b[0]}: ${dmyDisp(b[1])} is ${b[2]}`).join("\n") + "\n\nBoard meetings cannot be on weekends or national holidays. Please change these dates.");
+  return false;
+}
+
+
+// ---------------------------------------------------------------- shorter notice (less than 21 clear days)
+let TOUCHED = {};
+const NOTICE_BANNERS = [];
+function shorterInfo(f) {
+  if (!f || !f.agm_date || !f.sign_date) return { known: false, shorter: false, clear: null };
+  const p = (s) => { const [y, m, d] = s.split("-").map(Number); return Date.UTC(y, m - 1, d); };
+  const clear = Math.round((p(f.agm_date) - p(f.sign_date)) / 864e5) - 1;       // day of notice and day of meeting not counted
+  return { known: true, shorter: clear < 21, clear };
+}
+function paintBanner(e) {
+  const i = shorterInfo(S);
+  e.className = "hint nb" + (i.shorter ? " warn" : "");
+  e.textContent = !i.known ? "Notice period: enter both the date of signing (Common details) and the AGM date (Notice tab)."
+    : i.shorter ? `⚠ Shorter notice: only ${i.clear} clear days between the notice (date of signing) and the AGM – 21 are required. The notice will read "Shorter Notice is hereby given…" and a consent letter for every member is available (Shorter Notice Consents).`
+      : `✓ Notice period OK: ${i.clear} clear days (21 required).`;
+}
+function noticeBanner() { const e = el("div", {}); NOTICE_BANNERS.push(e); paintBanner(e); return e; }
+function updateBanners() { NOTICE_BANNERS.forEach((e) => { if (e.isConnected) paintBanner(e); }); }
+
+
+// ---------------------------------------------------------------- import from earlier documents
+let IMP = null;
+function importPage() {
+  const box = el("div", {});
+  const card = el("section", { class: "card" });
+  const fi = el("input", { type: "file", multiple: true, accept: ".docx,.doc,.pdf" });
+  const msg = el("div", { class: "msg" });
+  const out = el("div", {});
+  card.append(el("b", {}, "Import a company from its earlier documents"),
+    el("div", { class: "hint" }, "Choose the Word files and/or PDFs of a previous year (all documents of one company and one year, or one merged PDF). The app reads them, shows what it found, and puts the data into the form for you to check. Nothing is saved until you press Save to database."),
+    fi, el("button", { class: "primary", style: "margin-left:8px", onclick: async () => {
+      if (!fi.files.length) return alert("Choose the files first.");
+      msg.textContent = "Reading…"; out.innerHTML = "";
+      const fd = new FormData(); [...fi.files].forEach((f) => fd.append("files", f));
+      let j; try { const r = await fetch("/api/import", { method: "POST", body: fd }); j = await r.json(); if (!r.ok) { msg.textContent = j.error || "Could not read the files."; return; } } catch (e) { msg.textContent = "Could not read the files."; return; }
+      IMP = j; msg.textContent = ""; showImport(out);
+    } }, "Read documents"), msg, out);
+  box.append(card);
+  if (IMP) showImport(out);
+  return box;
+}
+function showImport(out) {
+  out.innerHTML = ""; const j = IMP; if (!j) return;
+  const t = el("table", { class: "t" }); t.append(el("tr", {}, ["", "What", "Found", "Note"].map((x) => el("th", {}, x))));
+  j.rows.forEach((r) => t.append(el("tr", {}, [el("td", {}, r.ok ? "✓" : "⚠"), el("td", {}, r.label), el("td", {}, r.value || "—"), el("td", { class: r.ok ? "" : "warn" }, r.note || "")])));
+  out.append(t);
+  (j.messages || []).forEach((m) => out.append(el("div", { class: "hint warn" }, m)));
+  if (j.exists) out.append(el("div", { class: "hint warn" }, "⚠ " + j.exists));
+  out.append(el("button", { class: "primary", style: "margin-top:10px", onclick: () => {
+    S = j.form; HINTS = {}; HAS_MAP = false; CLOSED = {}; TOUCHED = {}; FY_PENDING = false; IMP = null;
+    $("#companySel").value = ""; fillFy();
+    $("#loadedMsg").textContent = `Imported from documents – check the details (✓/⚠ list above), then press Save to database.`;
+    TAB = "common"; render(); window.scrollTo(0, 0);
+  } }, "Open in the form to check & save"));
+}

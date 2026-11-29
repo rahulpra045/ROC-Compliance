@@ -213,7 +213,47 @@ def gen_notice(f, route_bytes=None):
     return data
 
 
-GENERATORS = {"directors": gen_directors, "shareholders": gen_shareholders, "dsc": gen_dsc,
+def gen_shorter(f):
+    """One consent letter per member (section 101(1)) - one page each - for an AGM called at shorter notice."""
+    migrate(f)
+    v = common_values(f)
+    sh, tb, te = engine.analyse(f)
+    holders = [s for s in sh if (s.get("name") or "").strip() and s["_e"] > 0]
+    if not holders:
+        raise ValueError("Enter the shareholders (with shares held at the end of the year) in Common details first.")
+    ad = pdate(f.get("agm_date"))
+    if not ad:
+        raise ValueError("Enter the AGM date (Notice tab) first.")
+    doc = docx.Document(tpl("shorter_notice"))
+    body = doc.element.body
+    sect = body.sectPr
+    block = [c for c in body if c is not sect]
+    for c in block:
+        body.remove(c)
+    agm_long = f"{engine.ordinal(ad.day)} {ad.strftime('%B')}, {ad.year}"
+    cls = f.get("share_class") or "Equity"
+    fv = str(f.get("face_value") or "10").strip()
+    for k, s in enumerate(holders):
+        vals = dict(v, sh_name=(s.get("name") or "").strip(), sh_shares=inr(s["_e"], 0), sh_words=engine.words_indian(s["_e"]) + " Only",
+                    share_class=cls, face_value=fv, agm_long=agm_long)
+        copies = [copy.deepcopy(c) for c in block]
+        for c in copies:
+            if c.tag == qn("w:p"):
+                p = Paragraph(c, doc._body)
+                t = para_text(p)
+                if "{{" in t:
+                    for mt in reversed(list(re.finditer(r"\{\{(\w+)\}\}", t))):
+                        replace_span(p, mt.start(), mt.end(), str(vals.get(mt.group(1), "")))
+        if k < len(holders) - 1:      # each member's letter on its own page
+            last = [c for c in copies if c.tag == qn("w:p")][-1]
+            Paragraph(last, doc._body)._p.get_or_add_pPr().append(copy.deepcopy(sect))
+        for c in copies:
+            sect.addprevious(c)
+    buf = io.BytesIO(); doc.save(buf)
+    return buf.getvalue()
+
+
+GENERATORS = {"shorter": gen_shorter, "directors": gen_directors, "shareholders": gen_shareholders, "dsc": gen_dsc,
               "index": gen_index, "policies": gen_policies, "mrl": gen_mrl}
 
 

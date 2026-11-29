@@ -165,9 +165,9 @@ def _nocache(r):
     r.headers["Cache-Control"] = "no-store"
     return r
 
-APP_VERSION = "3.4"
-APP_BUILD = 5                       # integer; bump for every published release (compared with version.json "build")
-BUILD_ID = "3.4 · 24-Nov-2026"
+APP_VERSION = "3.7"
+APP_BUILD = 8                       # integer; bump for every published release (compared with version.json "build")
+BUILD_ID = "3.7 · 29-Nov-2026"
 import updater
 
 def _upd_cfg():
@@ -443,6 +443,42 @@ def zipfiles():
             if fn.endswith(".docx") and "_old_" not in fn: z.write(os.path.join(folder, fn), fn)
     buf.seek(0)
     return send_file(buf, as_attachment=True, download_name=f"{cid}_FY{fy}.zip", mimetype="application/zip")
+
+@app.route("/api/import", methods=["POST"])
+def import_docs():
+    """Read earlier Word / PDF documents and return the form they describe (nothing is saved)."""
+    import importer
+    files = [(f.filename, f.read()) for f in request.files.getlist("files") if f and f.filename]
+    if not files: return jsonify(error="Choose at least one Word or PDF file."), 400
+    part, rows, msgs = importer.parse_files(files)
+    if not part: return jsonify(error=" ".join(msgs) or "Nothing could be read from these files.", messages=msgs), 400
+    form = blank_form()
+    ca = part.pop("ca", {})
+    form.update({k: v for k, v in part.items() if v not in (None, "")})
+    if ca.get("firm"): form["ca"] = {**{k: "" for k in ("firm", "frn", "city", "address", "pincode", "state", "partner", "membership", "phone", "email")}, **ca}
+    form = modules.migrate(form)
+    exists = ""
+    try:
+        name = (form.get("company") or "").strip()
+        d = load(slug(name)) if name else None
+        fy = fy_label(int(form["fy_end_year"]))
+        if d and fy in d.get("years", {}): exists = f"{name} FY {fy} is already in the database - saving will replace it."
+        elif d: exists = f"{name} is already in the database (other years: {', '.join(sorted(d['years']))}). Saving adds FY {fy}."
+    except Exception:
+        pass
+    return jsonify(form=form, rows=rows, messages=msgs, exists=exists, has_map=False)
+
+@app.route("/api/holidays")
+def holidays():
+    """National holidays (bundled DoPT lists + optional <db>/_holidays.json) for the board-meeting date check."""
+    try: d = json.load(open(os.path.join(RES, "holidays.json"), encoding="utf-8"))
+    except Exception: d = {"fixed": {}, "dates": {}}
+    try:
+        extra = json.load(open(os.path.join(DB, "_holidays.json"), encoding="utf-8"))
+        d["dates"].update({k: str(v) for k, v in extra.items() if re.match(r"^\d{4}-\d\d-\d\d$", k)})
+    except Exception:
+        pass
+    return jsonify(fixed=d.get("fixed", {}), dates=d.get("dates", {}))
 
 @app.route("/api/defaults", methods=["POST"])
 def set_defaults():

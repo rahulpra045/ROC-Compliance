@@ -1,1 +1,1 @@
-Year prompt only for a new company, warning if you start typing before choosing the year.
+Import from old documents: upload a company's previous-year Word/PDF documents; the app reads the details, shows them for checking, and saves to the database on your confirmation.

@@ -81,3 +81,9 @@ UPDATES (no reinstall needed)
  3. Clients: an "Update available" bar appears; click Update now. Settings > Application updates also has
     Check for updates, Install from file, and Roll back (previous exe is kept as ROCCompliance.exe.prev).
     Updates replace only the exe - db, generated files and settings are never touched.
+
+Version 3.5: board meeting dates cannot be on Saturdays, Sundays or national holidays (holidays.json = DoPT lists 2020-2027; add your own in <db folder>/_holidays.json as {"YYYY-MM-DD": "name"}).
+
+Version 3.6: shorter notice. Clear days = AGM date - signing date - 1. Under 21 -> "Shorter Notice is hereby given ..." in the Notice and a new document "Shorter Notice Consents (Annexure)" with one consent letter (section 101(1)) per member, one page each. Template: template/shorter_notice.docx (built by build_shorter.py from template/originals/shorter_notice.docx).
+
+Version 3.7: Import from old documents (importer.py, pdfplumber). Reads .docx/.pdf (a .doc needs LibreOffice), shows found/not-found rows, loads the form for review; nothing saved until Save to database. No OCR for scanned PDFs. Not extracted: NIC, loans, investments, RPT, business description.

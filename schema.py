@@ -82,6 +82,8 @@ CATEGORIES = ["Private Limited Company", "One Person Company", "Public Limited C
 MODULES = [
     dict(id="notice", label="Notice & Directors' Report", file="Notice_and_Directors_Report",
          desc="Notice of AGM, Directors' Report, AOC-2 and MGT-7 extract"),
+    dict(id="shorter", label="Shorter Notice Consents (Annexure)", file="Shorter_Notice_Consents", noedit=True,
+         desc="Consent of every member to hold the AGM at shorter notice - needed when the notice is under 21 clear days"),
     dict(id="directors", label="List of Directors", file="List_of_Directors", desc="Uses the common details only"),
     dict(id="shareholders", label="List of Shareholders", file="List_of_Shareholders", desc="Uses the common details only"),
     dict(id="dsc", label="DSC Consent Letter", file="DSC_Consent_Letter", desc="Authorisation to the CA to use the directors' DSC"),
