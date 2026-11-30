@@ -855,6 +855,52 @@ def finish_layout(doc, fonts=True):
 
 
 # ----------------------------------------------------------------------------- main
+def add_first_agm_auditor_item(doc, f):
+    """First AGM of a company: ordinary business item 2 - ratify the board's first-auditor appointment and appoint the
+    statutory auditor for 5 years (copies the formatting of item 1 and its resolution; numbering continues automatically)."""
+    P = doc.paragraphs
+    item = next((p for p in P if para_text(p).startswith("To receive, consider and adopt the Audited Financial Statements")), None)
+    res = next((p for p in P if para_text(p).lstrip("“").startswith("RESOLVED THAT the Audited Balance Sheet")), None)
+    if item is None or res is None:
+        return
+    ca = f.get("ca") or {}
+    firm = (ca.get("firm") or "____ & CO.").strip()
+    frn = (ca.get("frn") or "____").strip()
+    y = int(f.get("fy_end_year"))
+    yy = lambda a: f"{a - 1}-{str(a)[2:]}"
+    py, first, last = yy(y), yy(y + 1), yy(y + 5)           # ratified year; five-year term from next year
+    auditor = f"{firm} (FRN: {frn})"
+
+    def para_like(src, parts, before=None):
+        new = copy.deepcopy(src._p)
+        for r in list(new):
+            if r.tag != qn("w:pPr"):
+                new.remove(r)
+        np_ = Paragraph(new, src._parent)
+        for txt, bold in parts:
+            r = np_.add_run(txt); r.bold = bool(bold) or None
+        if before is not None:
+            ppr = new.find(qn("w:pPr"))
+            sp = ppr.find(qn("w:spacing"))
+            if sp is not None:
+                sp.set(qn("w:before"), str(before))
+        return new
+
+    i2 = para_like(item, [("To consider and, if thought fit, to pass the following resolution:", False)])
+    r1 = para_like(res, [("“RESOLVED THAT ", True),
+                         ("pursuant to provisions of Section 139, 142 and other applicable provisions of the Companies Act, 2013, if any, read with the Companies (Audit & Auditors) Rules, 2014, including any statutory enactment or modification thereof, ", False),
+                         (auditor, True),
+                         (f" Chartered Accountant, appointed as the Statutory Auditors of the Company for f. y. {py} by board of directors to be ratified”", False)])
+    r2 = para_like(res, [("“RESOLVED FURTHER THAT ", True),
+                         ("pursuant to provisions of Section 139, 142 and other applicable provisions of the Companies Act, 2013, if any, read with the Companies (Audit & Auditors) Rules, 2014, including any statutory enactment or modification thereof, ", False),
+                         (auditor, True),
+                         (" Chartered Accountant, is hereby appointed as the Statutory Auditors of the Company for a consecutive 5 years for ", False),
+                         (f"f. y. {first} to {last[:4]}-{last[5:]} ”", True)])
+    anchor = res._p
+    for n in (i2, r1, r2):
+        anchor.addnext(n); anchor = n
+
+
 def generate(form, route_bytes=None):
     f = copy.deepcopy(form)
     doc = docx.Document(TEMPLATE)
@@ -864,6 +910,8 @@ def generate(form, route_bytes=None):
         if re.match(r"\s*(shorter\s+)?Notice is hereby given", para_text(p), re.I):
             sub_in_paragraph(p, re.compile(r"^(\s*)(?:shorter\s+)?Notice is", re.I), lambda m: m.group(1) + ("Shorter Notice is" if shorter else "Notice is"))
             break
+    if str(f.get("first_agm")).lower() in ("yes", "true", "1"):
+        add_first_agm_auditor_item(doc, f)
     vals = build_values(f)
     vals.update(part_signatures(doc, f))
     part_directors_table(doc, f)

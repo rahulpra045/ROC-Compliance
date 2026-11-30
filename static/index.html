@@ -26,7 +26,7 @@
         <select id="companySel"></select></label>
       <label>Financial year (ending 31 March)
         <select id="fySel"></select></label>
-      <div class="row-btn"><button onclick="newCompany()">+ New company</button></div>
+      <div class="row-btn"><button onclick="newCompany(true)">+ New company</button></div>
     </div>
     <div id="fyNow" class="fy-now"></div>
     <div id="loadedMsg" class="msg"></div>
@@ -61,6 +61,8 @@
       <select id="fyAskSel"></select></label>
     <label id="fyAskOtherRow" class="hidden fy-row">Type the year, e.g. 2021-22
       <input id="fyAskOther" placeholder="2021-22"></label>
+    <label id="fyAskFirstRow" class="fy-row">Is this the first AGM of the company?
+      <select id="fyAskFirst"><option value="no">No – company has held AGMs before</option><option value="yes">Yes – first AGM (adds auditor appointment item to the Notice)</option></select></label>
     <div id="fyAskErr" class="msg warn"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px">
       <button id="fyAskCancel" onclick="fyAskDone(null)">Cancel</button>

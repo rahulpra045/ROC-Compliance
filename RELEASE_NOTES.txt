@@ -1,1 +1,1 @@
-Shorter notice only when the notice is under 21 clear days: the "Shorter Notice" wording and the Annexure (menu entry and generate row) now appear only then. 21+ clear days gives the normal Notice.
+First AGM of a company: New company now asks "first AGM?"; if yes, the Notice gets item 2 (ratify first auditor + appoint for 5 years). Annexure / Shorter Notice only under 21 clear days.

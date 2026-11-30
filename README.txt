@@ -93,3 +93,5 @@ Version 3.8: shorter-notice annexure heading moved from a floating header text b
 Version 3.9: board-meeting date check waits for a complete 4-digit year (static/app.js nonWorking + meetingDate).
 
 Version 3.10: annexure menu/generate row hidden unless shorter notice; Notice wording always follows the dates (a hand-typed "shorter Notice" in Edit default text is corrected automatically).
+
+Version 4.2: first-AGM option (form key first_agm yes/no; engine.add_first_agm_auditor_item adds Notice item 2 using the CA firm + FRN; FY = fy_end_year-1 ratified, next 5 years appointed). Asked in the New company popup and in AGM details; importer sets it when the old Notice has the 5-year auditor resolution. Version label now matches the git tag (v4.2).

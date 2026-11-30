@@ -111,7 +111,7 @@ def blank_form():
     dflt = get_defaults()
     f = {"company": "", "cin": "", "address": "", "email": "", "phone1": "", "phone2": "",
          "category": CATEGORIES[0], "listed": "Not Applicable", "rta": "NA", "reg_date": "",
-         "holding_form": "Physical", "fy_end_year": y, "agm_no": 1, "agm_date": "", "agm_time": "11:00",
+         "holding_form": "Physical", "fy_end_year": y, "agm_no": 1, "first_agm": "no", "agm_date": "", "agm_time": "11:00",
          "venue_mode": "registered", "venue_text": "", "sign_place": dflt.get("sign_place", ""), "sign_date": "", "face_value": "10",
          "directors": [{"name": "", "din": "", "address": "", "desig": "Director", "appointed": "", "ceased": "", "remuneration": ""}],
          "meetings": [], "shareholders": [{"name": "", "type": "Individual/HUF", "promoter": True, "begin": "", "end": ""}],
@@ -132,6 +132,7 @@ def carry_forward(prev):
              "meetings": [m.get("date", "") for m in prev.get("meetings", [])]}
     f["fy_end_year"] = int(prev["fy_end_year"]) + 1
     f["agm_no"] = int(prev.get("agm_no") or 0) + 1
+    f["first_agm"] = "no"
     f["agm_date"] = ""; f["sign_date"] = ""; f["letter_date"] = ""
     f["meetings"] = [{"date": "", "absent": []} for _ in prev.get("meetings", [])]
     for s in f.get("shareholders", []):
@@ -165,9 +166,9 @@ def _nocache(r):
     r.headers["Cache-Control"] = "no-store"
     return r
 
-APP_VERSION = "3.10"
-APP_BUILD = 11                      # integer; bump for every published release (compared with version.json "build")
-BUILD_ID = "3.10 · 30-Nov-2026"
+APP_VERSION = "4.2"
+APP_BUILD = 12                      # integer; bump for every published release (compared with version.json "build")
+BUILD_ID = "4.2 · 30-Nov-2026"
 import updater
 
 def _upd_cfg():

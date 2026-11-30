@@ -214,6 +214,8 @@ def extract(segs):
         else:
             f["venue_mode"] = "other"; f["venue_text"] = re.sub(r"^at\s+", "", v, flags=re.I)
         f["_shorter_in_source"] = bool(re.search(r"Shorter\s+Notice is hereby given", flat))
+        if re.search(r"RESOLVED FURTHER THAT.{0,400}?appointed as the Statutory Auditors.{0,80}?consecutive\s+5\s+years", flat, re.S | re.I):
+            f["first_agm"] = "yes"          # the first-AGM auditor appointment item is in the old Notice
     rep.add("AGM number", str(f.get("agm_no", "")), "agm_no" in f)
     rep.add("AGM date", f.get("agm_date", ""), bool(f.get("agm_date")))
     rep.add("AGM time / venue", f"{f.get('agm_time', '')}  {f.get('venue_mode', '')}", "agm_time" in f)

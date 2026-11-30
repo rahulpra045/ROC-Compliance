@@ -80,6 +80,7 @@ function render() {
   add(TAB_OF["agm"], section("agm", "AGM details", `FY ${fyLabel(S.fy_end_year)}`, (b) => {
     const g = el("div", { class: "grid" }); b.append(g);
     g.append(field("AGM number (1,2,3…)", S, "agm_no", { type: "number" }),
+      field("First AGM of the company? (adds the auditor appointment item to the Notice)", S, "first_agm", { options: [["no", "No"], ["yes", "Yes – first AGM"]], onchange: () => { if (S.first_agm === "yes") S.agm_no = 1; render(); } }),
       field("AGM date", S, "agm_date", { type: "date", hint: h.agm_date ? "Last year: " + dmyDisp(h.agm_date) : "", onchange: updateBanners }),
       field("AGM time", S, "agm_time", { type: "time" }),
       field("AGM venue", S, "venue_mode", { options: [["registered", "At registered office"], ["other", "Other venue"]], onchange: render }));
@@ -439,9 +440,11 @@ async function openCompany() {
   if (my !== OPEN_SEQ) return;          // a newer selection was made meanwhile
   S = r.form; HINTS = r.hints || {}; HAS_MAP = r.has_map; CLOSED = {}; TOUCHED = {}; FY_PENDING = false; $("#loadedMsg").textContent = r.loaded; render();
 }
-async function newCompany() {
+async function newCompany(ask) {
   const r = await (await fetch("/api/new")).json(); S = r.form; HINTS = {}; HAS_MAP = false; CLOSED = {}; TOUCHED = {}; FY_PENDING = true;
   $("#companySel").value = ""; fillFy(); $("#loadedMsg").textContent = "New company – fill in the details below; they are saved for next year when you download."; render();
+  if (ask && !FY_ASKING) { FY_ASKING = true; const y = await askFy(false); FY_ASKING = false;      // year + "first AGM?" asked as soon as New company is clicked
+    if (y && FY_PENDING) { takeFirst(); S.fy_end_year = y; FY_PENDING = false; paintFy(); render(); } }
 }
 $("#companySel").onchange = () => { fillFy(); openCompany(); };
 $("#fySel").onchange = openCompany;
@@ -642,6 +645,7 @@ function askFy(must) {
     sel.append(el("option", { value: "other" }, "Other – type manually…"));
     const have = +S.fy_end_year; sel.value = (have <= cur && have >= cur - 6 && !FY_PENDING) ? have : cur;
     $("#fyAskOtherRow").classList.add("hidden"); $("#fyAskOther").value = ""; $("#fyAskErr").textContent = "";
+    $("#fyAskFirstRow").classList.toggle("hidden", !FY_PENDING); $("#fyAskFirst").value = "no";      // asked only for a new company
     sel.onchange = () => $("#fyAskOtherRow").classList.toggle("hidden", sel.value !== "other");
     $("#fyAsk").classList.remove("hidden");
   });
@@ -654,13 +658,14 @@ function fyAskOk() {
 }
 async function changeFy() {
   const y = await askFy(false); if (!y) return;
-  S.fy_end_year = y; FY_PENDING = false; render();
+  takeFirst(); S.fy_end_year = y; FY_PENDING = false; render();
 }
 async function confirmFy() {
   if (!FY_PENDING) return true;
   const y = await askFy(false); if (!y) return false;
-  S.fy_end_year = y; FY_PENDING = false; paintFy(); render(); return true;
+  takeFirst(); S.fy_end_year = y; FY_PENDING = false; paintFy(); render(); return true;
 }
+function takeFirst() { if (FY_PENDING) { S.first_agm = $("#fyAskFirst").value; if (S.first_agm === "yes") S.agm_no = 1; } }
 // keep "Working on" line in step with the form
 const _render = render; render = function () { _render.apply(this, arguments); paintFy(); };
 
@@ -671,7 +676,7 @@ document.addEventListener("input", async (e) => {
   FY_ASKING = true;
   const y = await askFy(true);
   FY_ASKING = false;
-  if (y && FY_PENDING) { S.fy_end_year = y; FY_PENDING = false; paintFy(); render(); }
+  if (y && FY_PENDING) { takeFirst(); S.fy_end_year = y; FY_PENDING = false; paintFy(); render(); }
 }, true);
 
 
