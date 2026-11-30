@@ -859,11 +859,11 @@ def generate(form, route_bytes=None):
     f = copy.deepcopy(form)
     doc = docx.Document(TEMPLATE)
     texts.apply(doc, "notice", f)
-    if shorter_info(f)["shorter"]:        # less than 21 clear days -> "Shorter Notice is hereby given ..."
-        for p in doc.paragraphs:
-            if re.match(r"\s*Notice is hereby given", para_text(p)):
-                sub_in_paragraph(p, re.compile(r"^(\s*)Notice is"), lambda m: m.group(1) + "Shorter Notice is")
-                break
+    shorter = shorter_info(f)["shorter"]  # less than 21 clear days -> "Shorter Notice is hereby given ..."; otherwise plain "Notice is ..."
+    for p in doc.paragraphs:
+        if re.match(r"\s*(shorter\s+)?Notice is hereby given", para_text(p), re.I):
+            sub_in_paragraph(p, re.compile(r"^(\s*)(?:shorter\s+)?Notice is", re.I), lambda m: m.group(1) + ("Shorter Notice is" if shorter else "Notice is"))
+            break
     vals = build_values(f)
     vals.update(part_signatures(doc, f))
     part_directors_table(doc, f)

@@ -91,3 +91,5 @@ Version 3.7: Import from old documents (importer.py, pdfplumber). Reads .docx/.p
 Version 3.8: shorter-notice annexure heading moved from a floating header text box into the body (build_shorter.py rebuilds template/shorter_notice.docx).
 
 Version 3.9: board-meeting date check waits for a complete 4-digit year (static/app.js nonWorking + meetingDate).
+
+Version 3.10: annexure menu/generate row hidden unless shorter notice; Notice wording always follows the dates (a hand-typed "shorter Notice" in Edit default text is corrected automatically).

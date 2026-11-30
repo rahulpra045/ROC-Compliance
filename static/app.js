@@ -263,7 +263,7 @@ function render() {
 
 const NAV = () => [
   { group: "Details" }, { id: "common", label: "Common details" }, { id: "fin", label: "Financials" }, { id: "import", label: "Import from old documents" },
-  { group: "Documents" }, ...SCHEMA.modules.map((m) => ({ id: m.id, label: m.label })),
+  { group: "Documents" }, ...SCHEMA.modules.filter((m) => m.id !== "shorter" || shorterInfo(S || {}).shorter).map((m) => ({ id: m.id, label: m.label })),
   { group: "Output" }, { id: "gen", label: "Select, order & generate" },
   { group: "Customise" }, { id: "texts", label: "Edit default text" }];
 function genPage() {
@@ -271,7 +271,9 @@ function genPage() {
   const box = el("section", { class: "card" }); box.append(el("b", {}, "Select documents and set their order"),
     el("div", { class: "hint" }, "Tick what you need. Use ▲ ▼ to set the order – it is used for the merged PDF."));
   const si = shorterInfo(S || {}); if (!TOUCHED.shorter) SEL.shorter = !!si.shorter;     // ticked automatically when the notice is "shorter"
+  if (!si.shorter) SEL.shorter = false;                                                  // never generated when the notice is 21+ clear days
   ORD.forEach((id, i) => {
+    if (id === "shorter" && !si.shorter) return;
     const c = el("input", { type: "checkbox" }); c.checked = !!SEL[id]; c.onchange = () => { SEL[id] = c.checked; if (id === "shorter") TOUCHED.shorter = true; };
     const note = id !== "shorter" || !si.known ? "" : si.shorter ? `  – REQUIRED: only ${si.clear} clear days` : "  – not needed (21+ clear days)";
     box.append(el("div", { class: "ord" }, [c, el("span", { class: "n" }, String(i + 1)), el("span", { class: "nm" }, mods(id).label + note),
@@ -287,10 +289,14 @@ function genPage() {
   box.append(el("div", { class: "hint" }, "Word files are saved separately in the generated folder. The PDF merges the selected documents in the order above (needs Microsoft Word or LibreOffice on this computer)."));
   return box;
 }
-function drawNav() {
-  const bar = $("#tabs"); bar.innerHTML = ""; const root = $("#form"); root.innerHTML = "";
+function drawBar() {
+  const bar = $("#tabs"); bar.innerHTML = "";
   NAV().forEach((t) => t.group ? bar.append(el("div", { class: "grp" }, t.group))
     : bar.append(el("button", { class: "nav" + (TAB === t.id ? " on" : ""), onclick: () => { TAB = t.id; drawNav(); window.scrollTo(0, 0); } }, t.label)));
+}
+function drawNav() {
+  if (TAB === "shorter" && !shorterInfo(S || {}).shorter) TAB = "common";      // annexure page exists only for shorter notice
+  drawBar(); const root = $("#form"); root.innerHTML = "";
   if (TAB === "import") root.append(importPage());
   else if (TAB === "texts") root.append(textsPage());
   else if (TAB === "gen") root.append(genPage()); else (window._SECS?.[TAB] || []).forEach((n) => root.append(n));
@@ -718,7 +724,11 @@ function paintBanner(e) {
       : `✓ Notice period OK: ${i.clear} clear days (21 required).`;
 }
 function noticeBanner() { const e = el("div", {}); NOTICE_BANNERS.push(e); paintBanner(e); return e; }
-function updateBanners() { NOTICE_BANNERS.forEach((e) => { if (e.isConnected) paintBanner(e); }); }
+function updateBanners() {
+  NOTICE_BANNERS.forEach((e) => { if (e.isConnected) paintBanner(e); });
+  const need = shorterInfo(S || {}).shorter, has = [...document.querySelectorAll("#tabs .nav")].some((b) => /Shorter Notice Consents/.test(b.textContent));
+  if (need !== has) drawBar();                    // show / hide the annexure entry as the dates change
+}
 
 
 // ---------------------------------------------------------------- import from earlier documents

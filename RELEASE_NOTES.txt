@@ -1,1 +1,1 @@
-Board meeting dates: you can now type the full year without the weekend/holiday warning interrupting; the check runs once the year is complete.
+Shorter notice only when the notice is under 21 clear days: the "Shorter Notice" wording and the Annexure (menu entry and generate row) now appear only then. 21+ clear days gives the normal Notice.
