@@ -1,1 +1,1 @@
-Import from old documents: upload a company's previous-year Word/PDF documents; the app reads the details, shows them for checking, and saves to the database on your confirmation.
+Board meeting dates: you can now type the full year without the weekend/holiday warning interrupting; the check runs once the year is complete.

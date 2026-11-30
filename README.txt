@@ -87,3 +87,7 @@ Version 3.5: board meeting dates cannot be on Saturdays, Sundays or national hol
 Version 3.6: shorter notice. Clear days = AGM date - signing date - 1. Under 21 -> "Shorter Notice is hereby given ..." in the Notice and a new document "Shorter Notice Consents (Annexure)" with one consent letter (section 101(1)) per member, one page each. Template: template/shorter_notice.docx (built by build_shorter.py from template/originals/shorter_notice.docx).
 
 Version 3.7: Import from old documents (importer.py, pdfplumber). Reads .docx/.pdf (a .doc needs LibreOffice), shows found/not-found rows, loads the form for review; nothing saved until Save to database. No OCR for scanned PDFs. Not extracted: NIC, loans, investments, RPT, business description.
+
+Version 3.8: shorter-notice annexure heading moved from a floating header text box into the body (build_shorter.py rebuilds template/shorter_notice.docx).
+
+Version 3.9: board-meeting date check waits for a complete 4-digit year (static/app.js nonWorking + meetingDate).

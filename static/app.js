@@ -673,7 +673,9 @@ document.addEventListener("input", async (e) => {
 let HOL = { fixed: {}, dates: {} };
 function nonWorking(iso) {
   if (!/^\d{4}-\d\d-\d\d$/.test(iso || "")) return "";
-  const [y, mo, d] = iso.split("-").map(Number), wd = new Date(Date.UTC(y, mo - 1, d)).getUTCDay();
+  const [y, mo, d] = iso.split("-").map(Number);
+  if (y < 1900) return "";                       // year still being typed (0002, 0020, 0202 ...) - check only a complete year
+  const wd = new Date(Date.UTC(y, mo - 1, d)).getUTCDay();
   if (wd === 6) return "a Saturday";
   if (wd === 0) return "a Sunday";
   const n = HOL.dates[iso] || HOL.fixed[iso.slice(5)];
@@ -686,6 +688,7 @@ function meetingDate(m) {
   if (m.date && nonWorking(m.date)) say(m.date, nonWorking(m.date));          // old saved data: flag it
   di.addEventListener("change", () => {
     const why = nonWorking(di.value);
+    if (!why && /^\d{4}-/.test(di.value) && +di.value.slice(0, 4) < 1900) { msg.textContent = ""; return; }
     if (why) { say(di.value, why); m.date = ""; di.value = ""; } else if (di.value) msg.textContent = "";
   });
   return el("div", {}, [di, msg]);
