@@ -1,1 +1,1 @@
-First AGM of a company: New company now asks "first AGM?"; if yes, the Notice gets item 2 (ratify first auditor + appoint for 5 years). Annexure / Shorter Notice only under 21 clear days.
+Import from old documents is more accurate: DINs and appointment dates (Mr./Mrs. names), directors found only in signatures, date of incorporation, Income Tax / Deferred Tax split, blank Expenditure worked out, email without the leading dash. Includes v4.2 (first AGM auditor item).

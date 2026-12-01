@@ -166,9 +166,9 @@ def _nocache(r):
     r.headers["Cache-Control"] = "no-store"
     return r
 
-APP_VERSION = "4.2"
-APP_BUILD = 12                      # integer; bump for every published release (compared with version.json "build")
-BUILD_ID = "4.2 · 30-Nov-2026"
+APP_VERSION = "4.3"
+APP_BUILD = 13                      # integer; bump for every published release (compared with version.json "build")
+BUILD_ID = "4.3 · 01-Dec-2026"
 import updater
 
 def _upd_cfg():

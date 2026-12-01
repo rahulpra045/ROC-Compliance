@@ -95,3 +95,5 @@ Version 3.9: board-meeting date check waits for a complete 4-digit year (static/
 Version 3.10: annexure menu/generate row hidden unless shorter notice; Notice wording always follows the dates (a hand-typed "shorter Notice" in Edit default text is corrected automatically).
 
 Version 4.2: first-AGM option (form key first_agm yes/no; engine.add_first_agm_auditor_item adds Notice item 2 using the CA firm + FRN; FY = fy_end_year-1 ratified, next 5 years appointed). Asked in the New company popup and in AGM details; importer sets it when the old Notice has the 5-year auditor resolution. Version label now matches the git tag (v4.2).
+
+Version 4.3: importer - director columns found by header (a bare 8-digit number is a DIN), names matched without Mr./Mrs., DINs/designations from signature blocks (stacked or side by side), directors added from the appointment table/signatures, MGT-7 Registration Date, 3-line tax cell (income tax / current / deferred), Expenditure derived as Revenue - Profit before depreciation when blank, e-mail never starts with "-", "Date:-dd-mm-yyyy" accepted.

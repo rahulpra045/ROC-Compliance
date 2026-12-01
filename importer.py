@@ -136,6 +136,29 @@ def _dmy_to_iso(s):
     return _iso(m.group(1), m.group(2), m.group(3)) if m else ""
 
 
+def _nkey(n):
+    """name key for matching: no Mr./Mrs./Shri..., no punctuation, lower case"""
+    n = re.sub(r"^\s*(?:mr|mrs|ms|miss|shri|smt|sh|dr)\b\.?\s*", "", (n or "").strip(), flags=re.I)
+    return " ".join(re.sub(r"[^a-z ]", "", n.lower()).split())
+
+
+def _clean_name(n):
+    n = re.sub(r"^\s*(?:mr|mrs|ms|miss|shri|smt|sh|dr)\b\.?\s*", "", (n or "").strip(), flags=re.I).strip()
+    return n.title() if n.isupper() else n
+
+
+def _long_date(s):
+    """'30th OF NOVEMBER , 2024' / '30 November 2024' / '30-11-2024' -> ISO"""
+    s = (s or "").strip()
+    iso = _dmy_to_iso(s)
+    if iso:
+        return iso
+    m = re.search(r"(\d{1,2})\s*(?:st|nd|rd|th)?\s*(?:day\s+)?(?:of\s+)?([A-Za-z]+)\s*,?\s*(\d{4})", s, re.I)
+    if m and m.group(2).lower() in MONTHS:
+        return _iso(m.group(1), MONTHS[m.group(2).lower()], m.group(3))
+    return ""
+
+
 def _flat(t):
     return re.sub(r"\s+", " ", t)
 
@@ -169,7 +192,7 @@ def extract(segs):
             f["address"] = " ".join(addr)
             if j < len(lines):
                 ml = lines[j]
-                em = re.search(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", ml)
+                em = re.search(r"[A-Za-z0-9][\w.+-]*@[\w-]+(?:\.[\w-]+)+", ml)
                 if em:
                     f["email"] = em.group(0)
                 ph = re.search(r"\bM\s*:\s*(.*)$", ml)
@@ -222,7 +245,7 @@ def extract(segs):
 
     # --- place / date of signing
     places = [x.strip() for x in re.findall(r"^\s*Place\s*:\s*(.+?)\s*$", text, re.M | re.I) if x.strip()]
-    dates = [x for x in re.findall(r"^\s*Date\s*:\s*(\d{1,2}[-/.]\d{1,2}[-/.]\d{4})\s*$", text, re.M | re.I)]
+    dates = [x for x in re.findall(r"^\s*Date\s*[:\-]+\s*-?\s*(\d{1,2}[-/.]\d{1,2}[-/.]\d{4})\s*$", text, re.M | re.I)]
     if places:
         f["sign_place"] = Counter(places).most_common(1)[0][0]
     if dates:
@@ -251,50 +274,111 @@ def extract(segs):
     rep.add("CA FRN", ca.get("frn", ""), bool(ca.get("frn")), "" if ca.get("frn") else "enter in the CA box")
 
     # --- directors
-    sig = {}
-    for nm, ds, dn in re.findall(r"^\s*(.+?)\s*\n\s*(Managing Director|Whole[- ]time Director|Additional Director|Director)\s*\n\s*Din\s*:\s*(\S+)", text, re.M | re.I):
-        sig[dn.strip()] = (nm.strip(), ds.strip().title() if ds.lower() != "whole-time director" else "Whole-time Director")
+    sig = {}                                    # DIN -> (name, designation) from the signature blocks (stacked or side by side)
+    L = text.split("\n")
+    for i, l in enumerate(L):
+        dins = re.findall(r"\bDIN\s*[:\-]?\s*(\d{7,8})", l, re.I)
+        if not dins:
+            continue
+        prev = [x for x in L[max(0, i - 4):i] if x.strip()]
+        if len(prev) < 2:
+            continue
+        dl, nl = prev[-1].strip(), prev[-2].strip()
+        n = len(dins)
+        cols = [c for c in re.split(r"\t+|\s{2,}", nl) if c.strip()]
+        dcols = [c for c in re.split(r"\t+|\s{2,}", dl) if c.strip()]
+        if len(cols) != n:
+            tok = nl.split()
+            cols = [" ".join(tok[k * len(tok) // n:(k + 1) * len(tok) // n]) for k in range(n)] if n > 1 and len(tok) % n == 0 else [nl]
+        if len(dcols) != n:
+            dcols = re.findall(r"(Managing Director|Whole[- ]time Director|Additional Director|Director)", dl, re.I) or ["Director"]
+        for k, dn in enumerate(dins):
+            if k < len(cols) and "director" not in cols[k].lower():
+                ds = dcols[k] if k < len(dcols) else "Director"
+                ds = "Whole-time Director" if ds.lower().startswith("whole") else ds.strip().title()
+                sig[dn] = (_clean_name(cols[k]), ds)
     dirs = []
     for t in tables:
         if t and any("name of director" in (c or "").lower() for c in t[0]) and any("address" in (c or "").lower() for c in t[0]):
+            hd = [(c or "").lower().replace("\n", " ") for c in t[0]]
+            iname = next(i for i, c in enumerate(hd) if "name" in c)
+            idin = next((i for i, c in enumerate(hd) if re.search(r"\bdin\b", c)), None)
+            iad = next((i for i, c in enumerate(hd) if "address" in c), None)
             for r in t[1:]:
                 r = [(c or "").replace("\n", " ").strip() for c in r]
-                if len(r) >= 4 and r[1]:
-                    din = re.sub(r"\D", "", r[3]) or r[3]
-                    dirs.append({"name": r[1], "din": din, "address": r[2], "desig": sig.get(din, ("", "Director"))[1],
-                                 "appointed": "", "ceased": "", "remuneration": ""})
+                if len(r) <= iname or not r[iname] or r[iname].lower().startswith("total"):
+                    continue
+                din = re.sub(r"\D", "", r[idin]) if idin is not None and idin < len(r) else ""
+                if not din:
+                    din = next((c for c in r if re.fullmatch(r"\d{8}", c)), "")
+                addr = r[iad] if iad is not None and iad < len(r) else ""
+                if re.fullmatch(r"[\d\s]{7,}", addr):          # a bare number in the address column is a DIN, not an address
+                    din = din or re.sub(r"\D", "", addr); addr = ""
+                dirs.append({"name": _clean_name(r[iname]), "din": din, "address": addr, "desig": "Director",
+                             "appointed": "", "ceased": "", "remuneration": ""})
             break
-    # appointment / cessation dates (Directors' Report table: Name | DIN | Date of Appointment | Date of Cessation)
+
+    def find_dir(name):
+        k = _nkey(name)
+        return next((d for d in dirs if _nkey(d["name"]) == k), None) if k else None
+
+    # appointment / cessation dates (Directors' Report table: [S.No.] | Name of Director | [DIN] | Date of Appointment | Date of Cessation)
     got_dates = 0
     for t in tables:
         hd = [(c or "").lower().replace("\n", " ") for c in t[0]] if t else []
         if any("name of director" in c for c in hd) and any("appointment" in c for c in hd):
+            iname = next(i for i, c in enumerate(hd) if "name" in c)
             ia = next(i for i, c in enumerate(hd) if "appointment" in c)
             ic = next((i for i, c in enumerate(hd) if "cessation" in c), None)
-            idn = next((i for i, c in enumerate(hd) if c.strip() == "din"), None)
+            idn = next((i for i, c in enumerate(hd) if re.search(r"\bdin\b", c)), None)
             for r in t[1:]:
                 r = [(c or "").replace("\n", " ").strip() for c in r]
-                if len(r) <= ia or not r[1]:
+                if len(r) <= max(ia, iname) or not r[iname]:
                     continue
-                ap = _dmy_to_iso(r[ia]); ce = _dmy_to_iso(r[ic]) if ic is not None and ic < len(r) else ""
+                ap = _long_date(r[ia]); ce = _long_date(r[ic]) if ic is not None and ic < len(r) else ""
                 din = re.sub(r"\D", "", r[idn]) if idn is not None and idn < len(r) else ""
-                hit = next((d for d in dirs if d["name"].lower() == r[1].lower()), None)
-                if hit is None and not any("address" in (c or "").lower() for tt in tables for c in (tt[0] if tt else [])):
-                    hit = {"name": r[1], "din": din, "address": "", "desig": sig.get(din, ("", "Director"))[1], "appointed": "", "ceased": "", "remuneration": ""}
+                hit = find_dir(r[iname])
+                if hit is None:                  # a director who is not in the List of Directors (e.g. appointed after year end)
+                    hit = {"name": _clean_name(r[iname]), "din": din, "address": "", "desig": "Director", "appointed": "", "ceased": "", "remuneration": ""}
                     dirs.append(hit)
-                if hit is not None:
-                    hit["appointed"], hit["ceased"] = ap, ce
-                    got_dates += 1
+                hit["appointed"], hit["ceased"] = ap, ce
+                got_dates += 1
             break
-    if not dirs and sig:
-        for dn, (nm, ds) in sig.items():
-            dirs.append({"name": nm, "din": dn, "address": "", "desig": ds, "appointed": "", "ceased": "", "remuneration": ""})
+    for dn, (nm, ds) in sig.items():             # fill DINs / designations from the signature blocks; add signatories not yet listed
+        hit = find_dir(nm)
+        if hit is None:
+            hit = {"name": nm, "din": dn, "address": "", "desig": ds, "appointed": "", "ceased": "", "remuneration": ""}
+            dirs.append(hit)
+        if not hit["din"]:
+            hit["din"] = dn
+        if hit["din"] == dn:
+            hit["desig"] = ds
     if dirs:
         f["directors"] = dirs
     rep.add("Directors", ", ".join(d["name"] for d in dirs), bool(dirs), "" if dirs else "list of directors not found")
     if dirs:
         rep.add("Directors' appointment dates", ", ".join(d["appointed"] for d in dirs), got_dates > 0,
                 "" if got_dates else "not found - enter them (needed for board-meeting attendance)")
+
+    # --- date of incorporation (MGT-7 "Registration Date")
+    rd = ""
+    for t in tables:
+        for r in t:
+            cells = [(c or "").replace("\n", " ").strip() for c in r]
+            for i, c in enumerate(cells):
+                if re.search(r"registration date|date of incorporation", c, re.I):
+                    rd = next((_long_date(x) for x in cells[i + 1:] if _long_date(x)), "")
+                    break
+            if rd:
+                break
+        if rd:
+            break
+    if not rd:
+        m = re.search(r"(?:Registration Date|Date of Incorporation)\s*[:\-]?\s*(\d{1,2}\s*(?:st|nd|rd|th)?\s*(?:day\s+)?(?:of\s+)?[A-Za-z]+\s*,?\s*\d{4})", flat, re.I)
+        rd = _long_date(m.group(1)) if m else ""
+    if rd:
+        f["reg_date"] = rd
+    rep.add("Date of incorporation", rd, bool(rd), "" if rd else "not found - enter it in Company details")
 
     # --- shareholders
     shs = []
@@ -355,6 +439,7 @@ def extract(segs):
     # --- financial results table
     fin = {"cur": {}, "prev": {}}
     unit = None
+    pbd = ("", "")
     for t in tables:
         if t and "financial results" in (t[0][0] or "").lower():
             hd = " ".join(t[0]).lower()
@@ -367,10 +452,15 @@ def extract(segs):
                     for col, side in ((0, "cur"), (1, "prev")):
                         parts = [x.strip() for x in vals[col].split("\n") if x.strip()]
                         nums = [_num(x) for x in parts]
-                        if nums:
+                        if len(nums) >= 3:               # "Less: Income Tax / Current Tax / Deferred Tax" -> 3 stacked values
+                            fin[side]["tax"], fin[side]["dtax"] = nums[1], nums[2]
+                        elif len(nums) == 2:
+                            fin[side]["tax"], fin[side]["dtax"] = nums[0], nums[1]
+                        elif nums:
                             fin[side]["tax"] = nums[0]
-                        if len(nums) > 1:
-                            fin[side]["dtax"] = nums[1]
+                    continue
+                if "before depreciation" in lab:
+                    pbd = (_num(vals[0]), _num(vals[1]))
                     continue
                 if lab.startswith("profit") or lab.startswith("earning") or "before" in lab and "profit" in lab:
                     continue
@@ -379,6 +469,13 @@ def extract(segs):
                         fin["cur"][k], fin["prev"][k] = _num(vals[0]), _num(vals[1])
                         break
             break
+    for k, side in enumerate(("cur", "prev")):       # Expenditure cell left blank in the source -> Revenue - Profit before depreciation
+        d_ = fin[side]
+        if d_ and not d_.get("exp") and d_.get("rev") not in ("", None) and pbd[k] != "":
+            try:
+                d_["exp"] = _num(str(float(d_["rev"]) - float(pbd[k])))
+            except ValueError:
+                pass
     if fin["cur"]:
         f["fin"] = fin
         f["unit"] = unit or "hundreds"
