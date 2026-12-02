@@ -114,7 +114,11 @@ MONTHS = {m: i + 1 for i, m in enumerate(["january", "february", "march", "april
 
 def _num(s):
     s = ((s or "").strip().split("\n") or [""])[0]
+    s = re.sub(r"\s*/-\s*$", "", s.strip())                 # "10,00,000/-"
+    neg = bool(re.fullmatch(r"\(\s*[\d,.]+\s*\)", s))     # "(148)" = -148
     s = re.sub(r"[^\d.\-]", "", s)
+    if neg:
+        s = "-" + s
     if s in ("", "-", ".", "-."):
         return ""
     try:
@@ -483,7 +487,315 @@ def extract(segs):
     for k in ("fx_earn", "fx_out"):
         pass
     f.pop("_shorter_in_source", None)
+    try:
+        extract_more(segs, f, rep, flat, text, tables, ["mrl_seen"] if re.search(r"management (?:certif|represent)", flat, re.I) else [])
+    except Exception as e:                      # the extras must never break the core import
+        rep.add("Other details", "", False, f"could not read all other sections ({e})")
     return f, rep.rows
+
+
+# ------------------------------------------------------------------ everything else (NIC, loans, RPT, toggles, notes, MRL ...)
+def _wre(text):
+    """flexible regex for a phrase: same words, any spacing / punctuation / line breaks between them"""
+    words = re.findall(r"[A-Za-z0-9]+", text)
+    return r"\W*".join(re.escape(w) for w in words) if words else ""
+
+
+def _words(t, n, last=False):
+    w = re.findall(r"[A-Za-z0-9]+", re.sub(r"\{[^}]*\}", " ", t))
+    return " ".join(w[-n:] if last else w[:n])
+
+
+def _nn(s):
+    return re.sub(r"[^a-z0-9]+", " ", (s or "").lower()).strip()
+
+
+def _same_as_default(answer, default):
+    """answer equals the standard sentence ({placeholders} may be anything)"""
+    a = _nn(answer)
+    frags = [x for x in (_nn(p) for p in re.split(r"\{[^}]*\}", default)) if x]
+    pos = 0
+    for fr in frags:
+        k = a.find(fr, pos)
+        if k < 0:
+            return False
+        pos = k + len(fr)
+    return bool(frags)
+
+
+def _between(flat, start_words, end_words):
+    if not start_words:
+        return None
+    ms = re.search(_wre(start_words), flat, re.I)
+    if not ms:
+        return None
+    rest = flat[ms.end():]
+    if end_words:
+        me = re.search(_wre(end_words), rest, re.I)
+        if not me:
+            return None
+        rest = rest[:me.start()]
+    return rest.lstrip(" :-–.").strip().strip("“”\"").strip()
+
+
+def _tpl_paras(mid):
+    import docx, texts
+    d = docx.Document(texts.template_path(mid))
+    return [p.text for p in d.paragraphs if p.text.strip()]
+
+
+def _toggle_answers(flat, mid, toggles, inline=()):
+    """For every standard-statement token of a template: find what the old document says there; return {key: text} for answers that differ from the standard sentence"""
+    P = _tpl_paras(mid)
+    out, unchecked = {}, []
+    by_tok = {t["token"]: t for t in toggles}
+    for i, tx in enumerate(P):
+        m = re.fullmatch(r"\s*\{\{(P_\w+)\}\}\s*", tx)
+        if not m or m.group(1) not in by_tok:
+            continue
+        t = by_tok[m.group(1)]
+        if _same_as_default(flat, t["default"]) or _nn(t["default"]) in _nn(flat):
+            continue                                              # the standard sentence is in the document -> answer "No"
+        prev = P[i - 1] if i else ""
+        nxt = P[i + 1] if i + 1 < len(P) else ""
+        def tok_default(x):
+            mm = re.fullmatch(r"\s*\{\{(P_\w+)\}\}\s*", x)
+            return by_tok[mm.group(1)]["default"] if mm and mm.group(1) in by_tok else x
+        sw = _words(tok_default(prev), 7, last=True) if "{{" not in tok_default(prev) else ""
+        ew = _words(tok_default(nxt).split("{{")[0], 7)
+        ans = _between(flat, sw, ew) if sw and ew else None
+        if ans and 8 < len(ans) < 1500:
+            out[t["key"]] = re.sub(r"\s+", " ", ans)
+        else:
+            unchecked.append(t["label"])
+    return out, unchecked
+
+
+def extract_more(segs, f, rep, flat, text, tables, files_have):
+    import schema
+    # ---- NIC / principal business activities (MGT-7 II)
+    nic = []
+    for t in tables:
+        hd = " ".join((c or "") for c in (t[0] if t else [])).lower()
+        if "nic" in hd and ("description" in hd or "products" in hd):
+            for r in t[1:]:
+                r = [(c or "").replace("\n", " ").strip() for c in r]
+                code = next((c for c in r if re.fullmatch(r"\d{4,8}", c)), "")
+                if not code:
+                    continue
+                desc = max((c for c in r if re.search(r"[A-Za-z]{3,}", c)), key=len, default="")
+                pct = next((re.sub(r"[^\d.]", "", c) for c in r if "%" in c), "")
+                nic.append({"desc": desc, "code": code, "pct": pct})
+            if nic:
+                break
+    if not nic:                                       # text fallback: "1  Construction services  995312  100%"
+        for m in re.finditer(r"^\s*\d?\s*([A-Za-z][A-Za-z ,&/\-]{3,60}?)\s+(\d{4,8})\s+(\d{1,3}\s*%|-)\s*$", text, re.M):
+            nic.append({"desc": m.group(1).strip(), "code": m.group(2), "pct": re.sub(r"[^\d.]", "", m.group(3))})
+    if nic:
+        f["nic"] = nic
+    rep.add("Business activity (NIC code)", "; ".join(f"{n['desc']} ({n['code']})" + (f" {n['pct']}%" if n['pct'] else "") for n in nic), bool(nic),
+            "" if nic else "not found - enter in 7 · Business activity" if "MGT" in flat else "not found",)
+    if len(nic) > 1 and sum(float(n["pct"] or 0) for n in nic) != 100:
+        rep.rows[-1]["note"] = f"{len(nic)} activities found - check percentages / remove an extra row"
+
+    # ---- loans / investments / guarantees (section 186)
+    def clean(r):
+        return [(c or "").replace("\n", " ").strip() for c in r]
+    for key, hdr_has, cols in (("loans", ("borrower",), ["date", "party", "amount", "purpose", "period", "br", "sr", "rate", "security"]),
+                               ("investments", ("investee",), ["date", "party", "amount", "br", "sr", "rate"]),
+                               ("guarantees", ("recipient",), ["date", "party", "amount", "purpose", "br", "sr"])):
+        rows = []
+        for t in tables:
+            hd = " ".join((c or "") for c in (t[0] if t else [])).lower()
+            if all(h in hd for h in hdr_has):
+                for r in t[1:]:
+                    r = clean(r)[1:]
+                    if not any(c not in ("", "-", "–") for c in r):
+                        continue
+                    d = {}
+                    for k, c in zip(cols, r):
+                        d[k] = (_long_date(c) or c) if k in ("date", "br", "sr") else c
+                    rows.append(d)
+                break
+        if rows:
+            f[key] = rows
+    # ---- related-party transactions (AOC-2): director-remuneration rows are generated by the app itself
+    rpt = []
+    def add_rpt(party, nature, dur, br, amt):
+        if re.match(r"(for\s*&|place|date)", party, re.I) or not nature:
+            return
+        if "remuneration" in nature.lower() and any(_nkey(d["name"]) and _nkey(d["name"]) == _nkey(party) for d in f.get("directors", [])):
+            n = _num(amt)
+            if n:
+                next(d for d in f["directors"] if _nkey(d["name"]) == _nkey(party))["remuneration"] = n
+            return
+        rpt.append({"party": party, "nature": nature, "duration": dur, "br_date": _long_date(br) if br else "",
+                    "amount": "" if (amt or "").upper() in ("NA", "N.A.", "-", "") else amt})
+    for t in tables:
+        h0 = [(c or "").lower() for c in (t[0] if t else [])]
+        if len(h0) >= 4 and "related party" in h0[0] and "nature" in h0[1]:
+            for r in t[1:]:
+                r = clean(r)
+                if len(r) >= 3 and r[0]:
+                    add_rpt(r[0], r[1], r[2], r[3] if len(r) > 3 else "", r[4] if len(r) > 4 else "")
+            break
+    else:                                   # borderless table in a PDF -> read the lines under the AOC-2 heading
+        blk = re.search(r"arm.s length\s+basis:\s*(.*?)(?:For\s*&\s*On\s*Behalf|\Z)", text, re.S | re.I)
+        if blk and re.search(r"Duration", blk.group(1)):
+            lines = [l for l in blk.group(1).split("\n") if l.strip()]
+            cur = None
+            for l in lines:
+                cols = [c for c in re.split(r"\s{2,}", l.strip()) if c]
+                if re.search(r"Name\(s\)|related party|Amount, if|contracts|arrangements|transactions|nature of|relationship", l, re.I) and len(cols) < 4 and cur is None:
+                    continue
+                if len(cols) >= 3:
+                    cur = cols
+                    add_rpt(cols[0], cols[1], cols[2], cols[3] if len(cols) > 3 else "", cols[4] if len(cols) > 4 else "")
+                elif cur and rpt and len(cols) == 1 and not re.match(r"(Mr|Mrs|Ms|M/s)\b", cols[0]):
+                    rpt[-1]["nature"] = (rpt[-1]["nature"] + " " + cols[0]).strip()
+                elif cur and len(cols) == 1 and "remuneration" in cols[0].lower():
+                    pass
+    if rpt:
+        f["rpt"] = rpt
+    n186 = sum(len(f.get(k, [])) for k in ("loans", "investments", "guarantees")) + len(rpt)
+    rep.add("Loans / investments / guarantees / related parties", f"{n186} entries" if n186 else "none (all “-”)", True)
+
+    # ---- indebtedness (MGT-7 V)
+    def numbers_after(label_re, nth=0):
+        k = 0
+        for t in tables:
+            for r in t:
+                r = clean(r)
+                if r and re.search(label_re, " ".join(r[:2]), re.I):
+                    if k == nth:
+                        return [_num(c) for c in r[1:] if c != ""] if len(r) > 1 else []
+                    k += 1
+        k = 0
+        for m in re.finditer(r"^\s*" + label_re + r"[^\n]*$", text, re.M | re.I):
+            if k == nth:
+                tail = re.split(label_re, m.group(0), maxsplit=1, flags=re.I)[-1]
+                return [_num(x) for x in re.findall(r"-?[\d,]+(?:\.\d+)?|(?<=\s)-(?=\s|$)", tail)]
+            k += 1
+        return None
+    debt = {}
+    for nth, pre in ((0, "open"),):
+        v_ = numbers_after(r"i\)\s*Principal Amount", 0)
+        if v_ and len(v_) >= 2:
+            debt["open_sec"], debt["open_unsec"] = v_[0], v_[1]
+    a_ = numbers_after(r"\*?\s*Addition", 0)
+    if a_ and len(a_) >= 2:
+        debt["add_sec"], debt["add_unsec"] = a_[0], a_[1]
+    r_ = numbers_after(r"\*?\s*Reduction", 0)
+    if r_ and len(r_) >= 2:
+        debt["red_sec"], debt["red_unsec"] = r_[0], r_[1]
+    if any(debt.values()):
+        f["debt"] = {k: v for k, v in debt.items() if v}
+    rep.add("Indebtedness (MGT-7)", ", ".join(f"{k}={v}" for k, v in debt.items() if v) or "nil", True)
+
+    # ---- foreign exchange, year of import
+    def fx(label):
+        m = re.search(label + r"\s*[:\-]?\s*(NIL|[\d,]+(?:\.\d+)?)", flat, re.I)
+        return "" if (not m or m.group(1).upper() == "NIL") else _num(m.group(1))
+    f["fx_earn"], f["fx_out"] = fx(r"Foreign Exchange Earning"), fx(r"Foreign Exchange out\s*go")
+    m = re.search(r"Year of import\s*:?\s*([^\s].*?)\s+Whether", flat, re.I)
+    if m and not re.fullmatch(r"-+", m.group(1).strip()):
+        f["ta_year"] = m.group(1).strip()
+    rep.add("Foreign exchange earning / outgo", f"{f['fx_earn'] or 'NIL'} / {f['fx_out'] or 'NIL'}", True)
+
+    # ---- standard statements that differ from the default sentence (Directors' Report + Management letter) + website / capital
+    differs = []
+    try:
+        ans, unchecked = _toggle_answers(flat, "notice", schema.PARA_TOGGLES)
+        f["toggles"] = {k: {"on": True, "text": v} for k, v in ans.items()}
+        differs += [t["label"] for t in schema.PARA_TOGGLES if t["key"] in ans]
+        un = unchecked
+        # short inline answers: "Steps taken for utilizing alternate sources of energy: No" -> read just that line
+        P = _tpl_paras("notice")
+        labs = {}
+        inl_keys = {t["key"] for t in schema.INLINE_TOGGLES}
+        for tx in P:
+            parts = re.split(r"\{\{(\w+)\}\}", tx)          # text, key, text, key, ... : a label is the text just before its token
+            for i in range(1, len(parts), 2):
+                if parts[i] in inl_keys:
+                    labs[parts[i]] = parts[i - 1].split("\n")[-1]
+        inl = {}
+        for k, lab in labs.items():
+            pre = _words(lab, 9, last=True)
+            mm = re.search(_wre(pre) + r"[ \t:\-–]*([^\n]*)\n?([^\n]*)", text, re.I) if pre else None
+            if not mm:
+                continue
+            a = (mm.group(1) or mm.group(2) or "").strip()
+            for k2, lab2 in labs.items():                      # the answer ends where the next labelled line begins
+                if k2 != k:
+                    w4 = _words(lab2, 4)
+                    cut = re.search(_wre(w4), a, re.I) if w4 else None
+                    if cut and cut.start() > 0:
+                        a = a[:cut.start()].strip()
+            a = re.sub(r"\s+[A-Za-z]\)\s*$", "", a).strip()
+            if a and a.rstrip(".").lower() != "no" and len(a) < 200:
+                inl[k] = {"on": True, "text": a}
+        if inl:
+            f["inline"] = inl
+            differs += [t["label"] for t in schema.INLINE_TOGGLES if t["key"] in inl]
+    except Exception as e:                                  # never let this part stop the import
+        un = [f"(statements not checked: {e})"]
+    if "mrl_seen" in files_have:
+        try:
+            ans, unchecked = _toggle_answers(flat, "mrl", schema.MRL_TOGGLES)
+            if ans:
+                f.setdefault("mods", {}).setdefault("mrl", {})["toggles"] = {k: {"on": True, "text": v} for k, v in ans.items()}
+                differs += [t["label"] for t in schema.MRL_TOGGLES if t["key"] in ans]
+        except Exception:
+            pass
+    rep.add("Standard statements", "all standard wording" if not differs else f"{len(differs)} differ: " + "; ".join(differs)[:200], True,
+            "" if not differs else "imported as your own wording - check them in the form")
+    m = re.search(r"(?:Annual Return[^.]*?website[^.]*?at|website[^.]*?:)\s*((?:https?://|www\.)\S+?)[.\s]*$", flat, re.I)
+    mm = re.search(r"((?:https?://|www\.)[^\s]+)", _between(flat, "WEB LINK OF ANNUAL RETURN IF ANY", "DISCLOSURE REGARDING ISSUE OF EMPLOYEE") or "")
+    if mm:
+        f["website"] = {"has": "Yes", "url": mm.group(1).rstrip(".,")}
+    cap = _between(flat, "CHANGES IN SHARE CAPITAL IF ANY", "DISCLOSURE REGARDING ISSUE OF EQUITY SHARES")
+    if cap:
+        paid = sum(int(s.get("end") or 0) for s in f.get("shareholders", [])) * int(f.get("face_value") or 10)
+        std = re.search(r"there has been no change in subscribed", cap, re.I)
+        if not std and len(cap) < 700:
+            ctext = re.sub(r"\s+", " ", cap)
+            f["capital"] = {"on": True, "text": ctext if ctext.endswith(".") else ctext + "."}
+
+    # ---- Notes on accounts: business, revenue wording, address of books
+    mb = re.search(r"is engaged in the business of\s+(.+?)(?:\s+(?:sell them\s+)?to its clients)?\s+and having its registered office", flat, re.I)
+    if mb:
+        f["business_desc"] = mb.group(1).strip().rstrip(".,")
+    mr = re.search(r"generates revenue primarily through the\s+(.+?)\.\s", flat, re.I)
+    if mr:
+        f["revenue_desc"] = mr.group(1).strip()
+    mk = re.search(r"books of accounts are maintained\s*:?-?\s*(.+?)\.\s*(?:[A-Z]|\d)", flat, re.I)
+    if mk and f.get("address") and _nn(mk.group(1)) != _nn(f["address"]):
+        f["books_address"] = mk.group(1).strip()
+    if f.get("business_desc") and f.get("revenue_desc") and _nn(f["revenue_desc"]) != _nn(f["business_desc"]):
+        f["_rev_warn"] = True
+    rep.add("Notes on Accounts (business wording)", f.get("business_desc", ""), bool(f.get("business_desc")),
+            ("check: the revenue-recognition note says \"" + f["revenue_desc"] + "\"") if f.pop("_rev_warn", False) else ("" if f.get("business_desc") else "not found - enter in Notes on Accounts details"))
+
+    # ---- Management representation letter amounts
+    mrl = {}
+    for k, pat in (("cash", r"Cash in Hand As on [A-Za-z0-9 ]+? (?:of )?\d{4}\s+was\s+Rs\.?\s*([\d,]+(?:\.\d+)?)"),
+                   ("stock", r"Stock in Hand As on [A-Za-z0-9 ]+? (?:of )?\d{4}\s+was\s+Rs\.?\s*([\d,]+(?:\.\d+)?)"),
+                   ("debtors", r"sundry debtors As on [A-Za-z0-9 ]+? (?:of )?\d{4}\s+was\s+Rs\.?\s*([\d,]+(?:\.\d+)?)"),
+                   ("creditors", r"sundry Creditors As on [A-Za-z0-9 ]+? (?:of )?\d{4}\s+was\s+Rs\.?\s*([\d,]+(?:\.\d+)?)")):
+        mm = re.search(pat, flat, re.I)
+        if mm:
+            mrl[k] = _num(mm.group(1))
+    if mrl:
+        f.setdefault("mods", {}).setdefault("mrl", {}).update(mrl)
+        rep.add("Management letter amounts", ", ".join(f"{k}={v}" for k, v in mrl.items()), True)
+
+    # ---- Index (cover) attachments
+    mi = re.search(r"\bAttachments\b(.{0,700})", text, re.S)
+    if mi and "Auditor" in mi.group(1) and re.search(r"FINANCIALS\s*\n", text[:mi.start()][-400:] + "\n"):
+        seg = mi.group(1)
+        att = {lab: (pre.lower() in seg.lower()) for lab, pre in schema.INDEX_ATTACHMENTS}
+        if not all(att.values()):
+            f.setdefault("mods", {}).setdefault("index", {})["att"] = att
 
 
 def parse_files(files):

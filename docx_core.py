@@ -195,8 +195,8 @@ def find_table(doc, *needles, nth=0):
     """Find a table whose first rows' text contains all needles (case-insensitive)."""
     hits = []
     for t in iter_tables_recursive(doc):
-        head = " ".join(c.text for r in t.rows[:2] for c in r.cells).lower()
-        if all(n.lower() in head for n in needles):
+        head = re.sub(r"\s+", " ", " ".join(c.text for r in t.rows[:2] for c in r.cells)).lower()     # tabs / line breaks inside a header must not matter
+        if all(re.sub(r"\s+", " ", n).lower() in head for n in needles):
             hits.append(t)
     return hits[nth] if len(hits) > nth else None
 
